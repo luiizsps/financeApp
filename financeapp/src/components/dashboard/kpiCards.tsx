@@ -1,26 +1,22 @@
-import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { buscarResumoMensal, ResumoMensal } from "@/lib/relatorios";
-
-function formatarMoeda(v: number) {
-  return v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-}
+import { buscarResumo } from "@/lib/relatorios";
+import { useConsulta } from "@/lib/consulta";
+import { Periodo } from "@/lib/datas";
+import { formatarMoeda } from "@/lib/rotulos";
 
 interface Props {
-  mes: string;
+  periodo: Periodo;
+  /** Completa os títulos: "Saldo do dia", `Saldo do ${unidade}`. */
+  unidade: "dia" | "mês";
 }
 
-export function KpiCards({ mes }: Props) {
-  const [resumo, setResumo] = useState<ResumoMensal | null>(null);
-
-  useEffect(() => {
-    buscarResumoMensal(mes).then(setResumo);
-  }, [mes]);
+export function KpiCards({ periodo, unidade }: Props) {
+  const { dados: resumo, erro } = useConsulta(() => buscarResumo(periodo), [periodo.inicio, periodo.fim]);
 
   const itens: { titulo: string; valor?: number; destaque?: boolean }[] = [
-    { titulo: "Saldo do mês", valor: resumo?.saldo, destaque: true },
-    { titulo: "Vendas do mês", valor: resumo?.vendas },
-    { titulo: "Despesas do mês", valor: resumo?.despesas },
+    { titulo: `Saldo do ${unidade}`, valor: resumo?.saldo, destaque: true },
+    { titulo: `Vendas do ${unidade}`, valor: resumo?.vendas },
+    { titulo: `Despesas do ${unidade}`, valor: resumo?.despesas },
   ];
 
   return (
@@ -32,7 +28,7 @@ export function KpiCards({ mes }: Props) {
           </CardHeader>
           <CardContent>
             <p className={`text-2xl font-semibold ${item.destaque && (resumo?.saldo ?? 0) < 0 ? "text-red-600" : "text-neutral-900"}`}>
-              {resumo ? formatarMoeda(item.valor ?? 0) : "..."}
+              {resumo ? formatarMoeda(item.valor ?? 0) : erro ? "—" : "..."}
             </p>
           </CardContent>
         </Card>

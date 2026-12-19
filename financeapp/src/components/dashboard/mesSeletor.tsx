@@ -1,17 +1,11 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { mesAtual } from "@/lib/relatorios";
+import { mesAtual, somarMeses } from "@/lib/datas";
 
 const NOMES_MES = [
   "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
   "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
 ];
-
-function somarMeses(mesAno: string, delta: number): string {
-  const [ano, mes] = mesAno.split("-").map(Number);
-  const d = new Date(ano, mes - 1 + delta, 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
 
 function formatarMesAno(mesAno: string): string {
   const [ano, mes] = mesAno.split("-").map(Number);

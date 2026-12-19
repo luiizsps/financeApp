@@ -122,8 +122,8 @@ export function TransacaoDialog({ open, onOpenChange, onSalvo }: Props) {
                   <SelectValue placeholder="Selecione" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="NEI">Nei</SelectItem>
-                  <SelectItem value="ZE">Zé</SelectItem>
+                  <SelectItem value="NEI">Gilnei</SelectItem>
+                  <SelectItem value="ZE">Augusto</SelectItem>
                 </SelectContent>
               </Select>
             </div>

@@ -1,0 +1,14 @@
+{
+  "identifier": "com.ness.financeapp.demo",
+  "app": {
+    "windows": [
+      {
+        "title": "FinanceApp — DEMONSTRAÇÃO",
+        "width": 1180,
+        "height": 800,
+        "minWidth": 800,
+        "minHeight": 600
+      }
+    ]
+  }
+}

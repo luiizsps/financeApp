@@ -1,301 +1,335 @@
-import { useEffect, useMemo, useState } from "react";
-import { Plus, Search, Pencil, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Pencil, PiggyBank, Plus, Search, Trash2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { NovaTransacaoDialog } from "@/components/novaTransacaoDialog";
 
+import { useConsulta } from "@/lib/consulta";
+import { formatarExibicao, hoje, mesAtual, parseISOLocal, Periodo, periodoDoMes, somarDias, somarMeses } from "@/lib/datas";
 import { excluirTransacao, listarTransacoes } from "@/lib/db";
+import { contas, detalhesCartao, formatarMoeda, LABEL_CATEGORIA, LABEL_MAQUINA, LABEL_OPERADOR, LABEL_PAGAMENTO } from "@/lib/rotulos";
 import { Categoria, Transacao } from "@/types/transacao";
 
-const LABEL_CATEGORIA: Record<Categoria, string> = {
-  entrada: "Entrada",
-  saida: "Saída",
-  poupanca: "Poupança",
+const TODOS = "todos";
+const POR_PAGINA = 100;
+
+const ESTILO_CATEGORIA: Record<Categoria, { Icone: typeof Plus; icone: string; valor: string; sinal: string }> = {
+  entrada: { Icone: ArrowDownLeft, icone: "bg-green-100 text-green-700", valor: "text-green-700", sinal: "+" },
+  saida: { Icone: ArrowUpRight, icone: "bg-red-100 text-red-700", valor: "text-red-700", sinal: "−" },
+  poupanca: { Icone: PiggyBank, icone: "bg-blue-100 text-blue-700", valor: "text-blue-700", sinal: "+" },
+  retirada_poupanca: { Icone: PiggyBank, icone: "bg-amber-100 text-amber-700", valor: "text-amber-700", sinal: "−" },
+  transferencia: { Icone: ArrowLeftRight, icone: "bg-violet-100 text-violet-700", valor: "text-violet-700", sinal: "" },
 };
 
-const COR_CATEGORIA: Record<Categoria, string> = {
-  entrada: "bg-green-50 text-green-800 border-green-200",
-  saida: "bg-red-50 text-red-800 border-red-200",
-  poupanca: "bg-blue-50 text-blue-800 border-blue-200",
+const PERIODOS = {
+  [TODOS]: "Todo o período",
+  hoje: "Hoje",
+  semana: "Últimos 7 dias",
+  mes: "Este mês",
+  mesPassado: "Mês passado",
 };
 
-const LABEL_OPERADOR: Record<string, string> = {
-  NEI: "Nei",
-  ZE: "Zé",
-};
-
-const LABEL_PAGAMENTO: Record<string, string> = {
-  credito: "Crédito",
-  debito: "Débito",
-  pix: "Pix",
-  dinheiro: "Dinheiro",
-};
-
-const LABEL_BANDEIRA: Record<string, string> = {
-  visa: "Visa",
-  mastercard: "Mastercard",
-  elo: "Elo",
-  amex: "Amex",
-  outra: "Outra",
-};
-
-function formatarMoeda(v: number) {
-  return v.toLocaleString("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  });
+function intervalo(periodo: string): Periodo | null {
+  switch (periodo) {
+    case "hoje": return { inicio: hoje(), fim: hoje() };
+    case "semana": return { inicio: somarDias(hoje(), -6), fim: hoje() };
+    case "mes": return periodoDoMes(mesAtual());
+    case "mesPassado": return periodoDoMes(somarMeses(mesAtual(), -1));
+    default: return null;
+  }
 }
 
-function formatarData(d: string | Date | null | undefined): string {
-  if (!d) {
-    return "";
-  }
+const FILTROS_INICIAIS = { busca: "", periodo: TODOS, categoria: TODOS, operador: TODOS, pagamento: TODOS, maquina: TODOS };
 
-  // Caso o banco retorne um objeto Date
-  if (d instanceof Date) {
-    if (Number.isNaN(d.getTime())) {
-      return "";
-    }
-
-    return d.toLocaleDateString("pt-BR");
-  }
-
-  // Garantir que temos uma string
-  const data = String(d).trim();
-
-  if (!data) {
-    return "";
-  }
-
-  // Formato YYYY-MM-DD
-  const match = data.match(/^(\d{4})-(\d{2})-(\d{2})/);
-
-  if (match) {
-    const [, ano, mes, dia] = match;
-    return `${dia}/${mes}/${ano}`;
-  }
-
-  // Caso já esteja em outro formato, mantém o valor original
-  return data;
+/** Minúsculas e sem acentos, para que "credito" encontre "Crédito". */
+function normalizar(texto: string) {
+  return texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
 
-function detalhesPagamento(t: Transacao): string {
-  const base = LABEL_PAGAMENTO[t.forma_pagamento] ?? "";
-
-  if (t.forma_pagamento === "credito" && t.parcelas) {
-    const parcelas =
-      t.parcelas === 1 ? "à vista" : `${t.parcelas}x`;
-
-    const bandeira = t.bandeira
-      ? LABEL_BANDEIRA[t.bandeira] ?? t.bandeira
-      : "";
-
-    return `${base} ${parcelas}${bandeira ? ` · ${bandeira}` : ""}`;
-  }
-
-  if (t.forma_pagamento === "debito" && t.bandeira) {
-    const bandeira =
-      LABEL_BANDEIRA[t.bandeira] ?? t.bandeira;
-
-    return `${base} · ${bandeira}`;
-  }
-
-  return base;
+function textoPesquisavel(t: Transacao) {
+  return normalizar(
+    [
+      contas(t), LABEL_CATEGORIA[t.categoria], LABEL_PAGAMENTO[t.forma_pagamento],
+      t.maquina ? LABEL_MAQUINA[t.maquina] : "",
+      detalhesCartao(t), t.descricao ?? "", formatarExibicao(t.data), formatarMoeda(t.valor_final),
+    ].join(" ")
+  ).replace(/\u00a0/g, " ");
 }
 
-export function HistoricoTransacoes() {
-  const [transacoes, setTransacoes] = useState<Transacao[]>([]);
-  const [busca, setBusca] = useState("");
-  const [buscaFocada, setBuscaFocada] = useState(false);
-  const [dialogAberto, setDialogAberto] = useState(false);
-  const [transacaoEditando, setTransacaoEditando] =
-    useState<Transacao | null>(null);
-  const [carregando, setCarregando] = useState(true);
+function tituloDoDia(data: string) {
+  if (data === hoje()) return "Hoje";
+  if (data === somarDias(hoje(), -1)) return "Ontem";
+  const texto = parseISOLocal(data).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  return texto[0].toUpperCase() + texto.slice(1);
+}
 
-  async function carregar() {
-    setCarregando(true);
+function somar(transacoes: Transacao[], categoria: Categoria) {
+  return transacoes.reduce((total, t) => (t.categoria === categoria ? total + t.valor_final : total), 0);
+}
 
+function FiltroSelect({ rotulo, opcoes, valor, onChange }: {
+  rotulo: string;
+  opcoes: Record<string, string>;
+  valor: string;
+  onChange: (valor: string) => void;
+}) {
+  return (
+    <Select items={opcoes} value={valor} onValueChange={(v) => onChange(v ?? TODOS)}>
+      <SelectTrigger aria-label={rotulo} className={`bg-white ${valor !== TODOS ? "border-neutral-900" : ""}`}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent alignItemWithTrigger={false} align="start" className="w-auto">
+        {Object.entries(opcoes).map(([v, texto]) => (
+          <SelectItem key={v} value={v}>{texto}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function LinhaTransacao({ t, onEditar, onExcluir }: { t: Transacao; onEditar: () => void; onExcluir: () => void }) {
+  const { Icone, icone, valor, sinal } = ESTILO_CATEGORIA[t.categoria];
+  const cartao = detalhesCartao(t);
+
+  return (
+    <li className="group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-neutral-50">
+      <span className={`flex size-9 shrink-0 items-center justify-center rounded-full ${icone}`}>
+        <Icone className="size-4" />
+      </span>
+
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium text-neutral-900" title={t.descricao || undefined}>
+          {t.descricao || LABEL_CATEGORIA[t.categoria]}
+        </p>
+        <p className="truncate text-xs text-neutral-500">
+          {t.descricao ? `${LABEL_CATEGORIA[t.categoria]} · ` : ""}{contas(t)}
+        </p>
+      </div>
+
+      <div className="w-40 shrink-0">
+        <p className="text-sm text-neutral-700">
+          {LABEL_PAGAMENTO[t.forma_pagamento]}{t.maquina && ` · ${LABEL_MAQUINA[t.maquina]}`}
+        </p>
+        {cartao && <p className="truncate text-xs text-neutral-500">{cartao}</p>}
+      </div>
+
+      <div className="w-44 shrink-0 text-right tabular-nums">
+        <p className={`text-sm font-semibold ${valor}`}>{sinal} {formatarMoeda(t.valor_final)}</p>
+        {t.taxa_percentual > 0 && (
+          <p className="text-xs text-neutral-500">
+            {formatarMoeda(t.valor_transferido)} − {t.taxa_percentual.toLocaleString("pt-BR")}%
+          </p>
+        )}
+      </div>
+
+      <div className="flex shrink-0 gap-1 text-neutral-400 transition-colors group-focus-within:text-neutral-700 group-hover:text-neutral-700">
+        <Button variant="ghost" size="icon" onClick={onEditar} aria-label="Editar" title="Editar">
+          <Pencil />
+        </Button>
+        <Button variant="ghost" size="icon" className="hover:bg-red-50 hover:text-red-600" onClick={onExcluir} aria-label="Excluir" title="Excluir">
+          <Trash2 />
+        </Button>
+      </div>
+    </li>
+  );
+}
+
+function ExcluirDialog({ transacao, onFechar }: { transacao: Transacao | null; onFechar: () => void }) {
+  const [excluindo, setExcluindo] = useState(false);
+  const [erro, setErro] = useState(false);
+
+  function fechar() {
+    setErro(false);
+    onFechar();
+  }
+
+  async function confirmar() {
+    if (!transacao) return;
+    setExcluindo(true);
+    setErro(false);
     try {
-      const dados = await listarTransacoes();
-      setTransacoes(dados);
-    } catch (error) {
-      console.error("Erro ao carregar transações:", error);
+      await excluirTransacao(transacao.id);
+      fechar();
+    } catch (e) {
+      console.error("Erro ao excluir transação:", e);
+      setErro(true);
     } finally {
-      setCarregando(false);
-    }
-  }
-
-  useEffect(() => {
-    carregar();
-  }, []);
-
-  const filtradas = useMemo(() => {
-    const termo = busca.trim().toLowerCase();
-
-    // Sem pesquisa: retorna todas
-    if (!termo) {
-      return transacoes;
-    }
-
-    return transacoes.filter((t) => {
-      const textoPesquisa = [
-        LABEL_OPERADOR[t.operador] ?? t.operador,
-        LABEL_CATEGORIA[t.categoria] ?? t.categoria,
-        detalhesPagamento(t),
-        t.descricao ?? "",
-        formatarData(t.data),
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-
-      return textoPesquisa.includes(termo);
-    });
-  }, [transacoes, busca]);
-
-  function handleNovo() {
-    setTransacaoEditando(null);
-    setDialogAberto(true);
-  }
-
-  function handleEditar(t: Transacao) {
-    setTransacaoEditando(t);
-    setDialogAberto(true);
-  }
-
-  async function handleExcluir(t: Transacao) {
-    const confirmar = window.confirm(
-      `Excluir a transação de ${formatarMoeda(t.valor_final)} em ${formatarData(t.data)}?`
-    );
-
-    if (!confirmar) {
-      return;
-    }
-
-    try {
-      await excluirTransacao(t.id);
-      await carregar();
-    } catch (error) {
-      console.error("Erro ao excluir transação:", error);
+      setExcluindo(false);
     }
   }
 
   return (
-    <main className="max-w-3xl mx-auto px-6 py-8">
-      {/* Cabeçalho */}
-      <div className="flex items-center justify-between gap-4 mb-6">
-        <h2 className="text-xl font-medium">
-          Histórico de transações
-        </h2>
+    <Dialog open={!!transacao} onOpenChange={(aberto) => !aberto && fechar()}>
+      <DialogContent showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>Excluir transação?</DialogTitle>
+          <DialogDescription>
+            {transacao &&
+              `${transacao.descricao || LABEL_CATEGORIA[transacao.categoria]}, ${formatarMoeda(transacao.valor_final)}, em ${formatarExibicao(transacao.data)}. Esta ação não pode ser desfeita.`}
+          </DialogDescription>
+        </DialogHeader>
+        {erro && <p className="text-sm text-red-600">Não foi possível excluir. Tente novamente.</p>}
+        <DialogFooter>
+          <Button variant="outline" onClick={fechar}>Cancelar</Button>
+          <Button variant="destructive" onClick={confirmar} disabled={excluindo}>
+            {excluindo ? "Excluindo..." : "Excluir"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
-        <Button onClick={handleNovo} className="gap-2">
-          <Plus className="h-4 w-4" />
-          Adicionar nova transação
+export function HistoricoTransacoes() {
+  const { dados: transacoes, erro } = useConsulta(listarTransacoes, []);
+  const [filtros, setFiltros] = useState(FILTROS_INICIAIS);
+  const [limite, setLimite] = useState(POR_PAGINA);
+  const [formAberto, setFormAberto] = useState(false);
+  const [editando, setEditando] = useState<Transacao | null>(null);
+  const [excluindo, setExcluindo] = useState<Transacao | null>(null);
+
+  const temFiltro = Object.entries(FILTROS_INICIAIS).some(([k, v]) => filtros[k as keyof typeof filtros] !== v);
+
+  const filtradas = useMemo(() => {
+    const termo = normalizar(filtros.busca.trim());
+    const periodo = intervalo(filtros.periodo);
+    return (transacoes ?? []).filter(
+      (t) =>
+        (!periodo || (t.data >= periodo.inicio && t.data <= periodo.fim)) &&
+        (filtros.categoria === TODOS || t.categoria === filtros.categoria) &&
+        (filtros.operador === TODOS || t.operador === filtros.operador || t.operador_destino === filtros.operador) &&
+        (filtros.pagamento === TODOS || t.forma_pagamento === filtros.pagamento) &&
+        (filtros.maquina === TODOS || t.maquina === filtros.maquina) &&
+        (!termo || textoPesquisavel(t).includes(termo))
+    );
+  }, [transacoes, filtros]);
+
+  // A lista já vem ordenada por data, então cada grupo é um trecho contíguo.
+  const grupos = useMemo(() => {
+    const resultado: { data: string; itens: Transacao[] }[] = [];
+    for (const t of filtradas.slice(0, limite)) {
+      const ultimo = resultado[resultado.length - 1];
+      if (ultimo?.data === t.data) ultimo.itens.push(t);
+      else resultado.push({ data: t.data, itens: [t] });
+    }
+    return resultado;
+  }, [filtradas, limite]);
+
+  const entradas = somar(filtradas, "entrada");
+  const saidas = somar(filtradas, "saida");
+  const poupanca = somar(filtradas, "poupanca") - somar(filtradas, "retirada_poupanca");
+  // Entre todas as contas as transferências se anulam; para uma só, mudam o saldo dela.
+  const transferencias = filtradas.reduce((total, t) => {
+    if (t.categoria !== "transferencia" || filtros.operador === TODOS) return total;
+    return t.operador_destino === filtros.operador ? total + t.valor_final : total - t.valor_final;
+  }, 0);
+  const saldo = entradas - saidas + transferencias;
+  const resumo = [
+    { titulo: "Entradas", valor: entradas, cor: "text-green-700" },
+    { titulo: "Saídas", valor: saidas, cor: "text-red-700" },
+    { titulo: transferencias ? "Saldo (com transferências)" : "Saldo", valor: saldo, cor: saldo < 0 ? "text-red-700" : "text-neutral-900" },
+    { titulo: "Poupança", valor: poupanca, cor: poupanca < 0 ? "text-red-700" : "text-blue-700" },
+  ];
+
+  function filtrar(mudanca: Partial<typeof FILTROS_INICIAIS>) {
+    setFiltros((f) => ({ ...f, ...mudanca }));
+    setLimite(POR_PAGINA);
+  }
+
+  function abrirForm(t: Transacao | null) {
+    setEditando(t);
+    setFormAberto(true);
+  }
+
+  return (
+    <main className="mx-auto max-w-6xl px-6 py-8">
+      <div className="mb-6 flex items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-semibold text-neutral-900">Transações</h1>
+          <p className="text-sm text-neutral-500">
+            {transacoes ? `${filtradas.length} ${filtradas.length === 1 ? "transação" : "transações"}` : "\u00a0"}
+          </p>
+        </div>
+        <Button size="lg" className="px-4" onClick={() => abrirForm(null)}>
+          <Plus /> Nova transação
         </Button>
       </div>
 
-      {/* Barra de pesquisa */}
-      <div className="relative mb-6">
-        {!buscaFocada && (
-          <Search
-            className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-neutral-400 pointer-events-none"
+      <dl className="mb-4 grid grid-cols-4 divide-x rounded-xl border bg-white">
+        {resumo.map(({ titulo, valor, cor }) => (
+          <div key={titulo} className="min-w-0 px-4 py-3">
+            <dt className="text-xs text-neutral-500">{titulo}</dt>
+            <dd className={`truncate text-lg font-semibold tabular-nums ${cor}`}>{transacoes ? formatarMoeda(valor) : "..."}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <div className="mb-6 flex flex-wrap items-center gap-2">
+        <div className="relative min-w-60 flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-neutral-400" />
+          <Input
+            value={filtros.busca}
+            onChange={(e) => filtrar({ busca: e.target.value })}
+            placeholder="Buscar por descrição, data, valor..."
+            aria-label="Buscar transações"
+            className="bg-white pl-8"
           />
+        </div>
+        <FiltroSelect rotulo="Período" opcoes={PERIODOS} valor={filtros.periodo} onChange={(periodo) => filtrar({ periodo })} />
+        <FiltroSelect rotulo="Categoria" opcoes={{ [TODOS]: "Categorias", ...LABEL_CATEGORIA }} valor={filtros.categoria} onChange={(categoria) => filtrar({ categoria })} />
+        <FiltroSelect rotulo="Operador" opcoes={{ [TODOS]: "Operadores", ...LABEL_OPERADOR }} valor={filtros.operador} onChange={(operador) => filtrar({ operador })} />
+        <FiltroSelect rotulo="Pagamento" opcoes={{ [TODOS]: "Pagamentos", ...LABEL_PAGAMENTO }} valor={filtros.pagamento} onChange={(pagamento) => filtrar({ pagamento })} />
+        <FiltroSelect rotulo="Máquina" opcoes={{ [TODOS]: "Máquinas", ...LABEL_MAQUINA }} valor={filtros.maquina} onChange={(maquina) => filtrar({ maquina })} />
+        {temFiltro && (
+          <Button variant="ghost" onClick={() => filtrar(FILTROS_INICIAIS)}>
+            <X /> Limpar
+          </Button>
         )}
-
-        <Input
-          value={busca}
-          onChange={(e) => setBusca(e.target.value)}
-          onFocus={() => setBuscaFocada(true)}
-          onBlur={() => setBuscaFocada(false)}
-          placeholder="Buscar por operador, categoria, pagamento, descrição ou data (ex: 19/06/2025)..."
-          className={buscaFocada ? "" : "pl-9"}
-        />
       </div>
 
-      {/* Lista */}
-      <div className="space-y-2">
-        {carregando && (
-          <p className="text-sm text-neutral-500">
-            Carregando...
+      {!transacoes && (
+        <p className={`py-16 text-center text-sm ${erro ? "text-red-600" : "text-neutral-500"}`}>
+          {erro ? "Não foi possível carregar as transações." : "Carregando..."}
+        </p>
+      )}
+
+      {transacoes && filtradas.length === 0 && (
+        <div className="rounded-xl border border-dashed bg-white py-16 text-center">
+          <p className="font-medium text-neutral-900">
+            {temFiltro ? "Nenhuma transação encontrada" : "Nenhuma transação registrada"}
           </p>
-        )}
-
-        {!carregando && filtradas.length === 0 && (
-          <p className="text-sm text-neutral-500 py-8 text-center">
-            Nenhuma transação encontrada.
+          <p className="mt-1 text-sm text-neutral-500">
+            {temFiltro ? "Tente mudar a busca ou os filtros." : "Use o botão “Nova transação” para começar."}
           </p>
-        )}
+        </div>
+      )}
 
-        {!carregando &&
-          filtradas.map((t) => (
-            <div
-              key={t.id}
-              className="flex items-center justify-between gap-4 rounded-lg border border-neutral-200 px-4 py-3 hover:border-neutral-300 transition-colors"
-            >
-              {/* Informações */}
-              <div className="flex items-center gap-3 min-w-0">
-                <Badge
-                  variant="outline"
-                  className={
-                    COR_CATEGORIA[t.categoria] ??
-                    "bg-neutral-50 text-neutral-800 border-neutral-200"
-                  }
-                >
-                  {LABEL_CATEGORIA[t.categoria] ?? t.categoria}
-                </Badge>
-
-                <div className="min-w-0">
-                  <p className="text-sm font-medium truncate">
-                    {LABEL_OPERADOR[t.operador] ?? t.operador}
-                    {" · "}
-                    {detalhesPagamento(t)}
-
-                    {t.descricao
-                      ? ` · ${t.descricao}`
-                      : ""}
-                  </p>
-
-                  <p className="text-xs text-neutral-500">
-                    {formatarData(t.data)}
-                  </p>
-                </div>
-              </div>
-
-              {/* Valor e ações */}
-              <div className="flex items-center gap-3 shrink-0">
-                <span className="text-sm font-medium">
-                  {formatarMoeda(t.valor_final)}
-                </span>
-
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => handleEditar(t)}
-                >
-                  <Pencil className="h-4 w-4" />
-                </Button>
-
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => handleExcluir(t)}
-                >
-                  <Trash2 className="h-4 w-4 text-red-500" />
-                </Button>
-              </div>
-            </div>
-          ))}
+      <div className="space-y-6">
+        {grupos.map(({ data, itens }) => (
+          <section key={data}>
+            <h2 className="mb-2 px-1 text-sm font-medium text-neutral-600">{tituloDoDia(data)}</h2>
+            <ul className="divide-y overflow-hidden rounded-xl border bg-white">
+              {itens.map((t) => (
+                <LinhaTransacao key={t.id} t={t} onEditar={() => abrirForm(t)} onExcluir={() => setExcluindo(t)} />
+              ))}
+            </ul>
+          </section>
+        ))}
       </div>
 
-      {/* Dialog */}
-      <NovaTransacaoDialog
-        open={dialogAberto}
-        onOpenChange={setDialogAberto}
-        transacaoEditando={transacaoEditando}
-        onSalvo={carregar}
-      />
+      {filtradas.length > limite && (
+        <div className="mt-6 text-center">
+          <Button variant="outline" onClick={() => setLimite((l) => l + POR_PAGINA)}>
+            Mostrar mais ({filtradas.length - limite} restantes)
+          </Button>
+        </div>
+      )}
+
+      <NovaTransacaoDialog open={formAberto} onOpenChange={setFormAberto} transacaoEditando={editando} />
+      <ExcluirDialog transacao={excluindo} onFechar={() => setExcluindo(null)} />
     </main>
   );
 }

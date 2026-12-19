@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ptBR } from "date-fns/locale/pt-BR";
 import { Calendar as CalendarIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -16,9 +17,13 @@ import {
 interface Props {
   value: string;
   onChange: (data: string) => void;
+  /** Substitui a data curta no botão. */
+  rotulo?: string;
+  /** Última data selecionável. */
+  max?: string;
 }
 
-export function DatePicker({ value, onChange }: Props) {
+export function DatePicker({ value, onChange, rotulo, max }: Props) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -30,7 +35,7 @@ export function DatePicker({ value, onChange }: Props) {
             className="w-full justify-start font-normal"
           >
             <CalendarIcon className="mr-2 h-4 w-4" />
-            {value ? formatarExibicao(value) : "Selecione a data"}
+            {rotulo ?? (value ? formatarExibicao(value) : "Selecione a data")}
           </Button>
         }
       />
@@ -38,6 +43,9 @@ export function DatePicker({ value, onChange }: Props) {
       <PopoverContent className="w-auto p-0" align="start">
         <Calendar
           mode="single"
+          locale={ptBR}
+          defaultMonth={value ? parseISOLocal(value) : undefined}
+          disabled={max ? { after: parseISOLocal(max) } : undefined}
           selected={value ? parseISOLocal(value) : undefined}
           onSelect={(d) => {
             if (d) {

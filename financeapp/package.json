@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "demo": "tauri dev --config scripts/demo.conf.json",
+    "demo:dados": "node scripts/dados-exemplo.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
