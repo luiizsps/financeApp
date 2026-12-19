@@ -1,0 +1,50 @@
+# Gera o instalador do Windows e publica em Releases.
+# Para lançar uma versão nova, aumente "version" em financeapp/src-tauri/tauri.conf.json e faça push na main.
+# Também dá para rodar à mão em Actions > Instalador Windows > Run workflow (substitui o instalador da versão atual).
+name: Instalador Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - financeapp/src-tauri/tauri.conf.json
+      - .github/workflows/windows.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: instalador-windows
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: financeapp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: financeapp/package-lock.json
+      - run: rustup update stable && rustup default stable
+      - run: npm ci
+      - run: npm run tauri build -- --bundles nsis
+      - name: Publicar em Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          versao=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          tag="v$versao"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" src-tauri/target/release/bundle/nsis/*-setup.exe --clobber
+          else
+            gh release create "$tag" src-tauri/target/release/bundle/nsis/*-setup.exe \
+              --target "$GITHUB_SHA" --title "FinanceApp $versao" \
+              --notes "Baixe o arquivo -setup.exe e execute para instalar no Windows."
+          fi
